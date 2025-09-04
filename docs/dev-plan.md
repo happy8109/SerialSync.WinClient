@@ -90,6 +90,16 @@
 - 日志：无第三方依赖
 
 
+### 10. 运行时与语法限制（.NET Framework 4.6.2+）
+- 目标运行时：.NET Framework 4.6.2 及以上（WinForms）。
+- 语言版本：C# 7.x（7.0~7.3），禁止使用 C# 8+ 语法与特性（如 `^`/范围、可空引用类型、默认接口方法、async streams）。
+- API 限制：
+  - 不使用 `Span<T>/ReadOnlySpan<T>/Memory<T>`（避免额外引入 `System.Memory` 依赖）。
+  - 并发采用 `Thread/Task`/`SynchronizationContext`，不使用 `System.Threading.Channels` 等较新 API。
+  - 压缩使用 `System.IO.Compression.DeflateStream`。
+- 库准入：允许 `Newtonsoft.Json`；其他库需评估价值与体量后再决定。
+- 编译设置：保持经典 .csproj，必要时可将 `LangVersion` 指定为 `7.3`；不依赖 .NET Core/SDK 风格特性。
+
 ### 9. TODO 列表（功能任务分解）
 - 基础设施
   - [ ] 添加 `Newtonsoft.Json` 引用并验证在 .NET 4.6.2 下可用

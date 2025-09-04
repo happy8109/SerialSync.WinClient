@@ -17,7 +17,7 @@
 
 - 同步字节：0xAA（包头）
 - 多字节整型字节序：大端（Big Endian, BE）
-- 校验和：对参与校验字段逐字节累加并取 & 0xFF
+- 校验和：对“参与校验字段”逐字节累加并取 & 0xFF（不含 0xAA 包头）
 - 压缩（可选）：
   - 若启用 compression=true：发送端对整份“文件数据”进行 Deflate 压缩；接收端在“全部分块重组完毕后”整体解压
   - 双方必须配置一致（compression=true/false）
@@ -28,7 +28,8 @@
 
 - 格式：`[0xAA][LEN][DATA][CHECKSUM]`
   - LEN：1 字节，DATA 长度（0~200，推荐限制上限以防误判）
-  - CHECKSUM：对 DATA 的逐字节累加 & 0xFF
+  - CHECKSUM：对 DATA 的逐字节累加 & 0xFF（不含 0xAA 与 LEN）
+  - 编码：文本采用 UTF-8 编码
 - 用途：聊天、指令、少量二进制数据
 
 ### 3.2 文件会话控制（请求/同意/拒绝）
@@ -36,11 +37,11 @@
 - FILE_REQ (0x10)：`[0xAA][0x10][REQ_ID][LEN][META_JSON][CHECKSUM]`
   - REQ_ID：1 字节，会话标识（建议 1~200）
   - META_JSON（UTF-8）：`{"name":"file.ext","size":12345,"requireConfirm":true/false}`
-  - CHECKSUM：对 TYPE~META_JSON 的逐字节累加 & 0xFF
+  - CHECKSUM：对 TYPE、REQ_ID、LEN、META_JSON 的逐字节累加 & 0xFF（不含 0xAA）
 - FILE_ACCEPT (0x11)：`[0xAA][0x11][REQ_ID][0][CHECKSUM]`
 - FILE_REJECT (0x12)：`[0xAA][0x12][REQ_ID][LEN][REASON][CHECKSUM]`
   - REASON：UTF-8 可选文本
-  - CHECKSUM：对 TYPE~REASON 的逐字节累加 & 0xFF
+  - CHECKSUM：对 TYPE、REQ_ID、LEN、REASON 的逐字节累加 & 0xFF（不含 0xAA）
 
 ### 3.3 分块数据（带会话）
 
@@ -50,7 +51,7 @@
   - REQ_ID：1 字节，会话标识
   - SEQ/TOTAL/LEN：UInt16 BE
   - DATA：LEN 字节（ACK/RETRY 的 LEN 必须为 0）
-  - CHECKSUM：对 TYPE、REQ_ID、SEQ、TOTAL、LEN 及 DATA 逐字节累加 & 0xFF
+  - CHECKSUM：对 TYPE、REQ_ID、SEQ(2)、TOTAL(2)、LEN(2) 及 DATA 逐字节累加 & 0xFF（不含 0xAA）
 
 校验和伪代码：
 
@@ -104,7 +105,7 @@ for b in bytes_to_check:
   - `PortName`：用户选择的 COMx
   - `BaudRate`：与对端一致（常见 115200/230400/921600）
   - `DataBits=8, StopBits=One, Parity=None`
-  - 硬件流控：建议开启（如可用）
+  - 硬件流控：建议开启（如可用）。若启用 RTS/CTS，则需将 `RtsEnable=true`；同时建议 `DtrEnable=true`（部分设备依赖 DTR 高电平）。
 - 接收缓冲与拆帧：
   - 维护可增长缓冲（List<byte>/MemoryStream）
   - 每次收到数据后循环：
@@ -309,9 +310,22 @@ byte[] DeflateDecompress(byte[] input) {
 
 ## 14. 推荐默认配置
 
-- 串口：`baudRate=115200, dataBits=8, stopBits=1, parity=None, rtscts=启用(如支持)`
-- 传输：`chunkSize=512, timeout=500ms, retryAttempts=8, compression=false, confirmTimeout=15000ms`
+- 串口：`baudRate=115200, dataBits=8, stopBits=1, parity=None, rtscts=true(如设备支持)`；`DTR=启用`
+- 传输：`chunkSize=1024, timeout=500ms, retryAttempts=8, compression=false, confirmTimeout=15000ms`
 - 行为：`autoAccept=true, saveDir=用户下载目录或自定义目录`
+
+## 17. 对端实现映射（NodeJS）
+
+- 参考实现：`SerialManager.js`（NodeJS）
+  - 短包打包：`[0xAA][LEN][DATA][CHECKSUM]`，`CHECKSUM = sum(DATA) & 0xFF`
+  - 分块打包（含 REQ_ID 版本）：`[0xAA][TYPE][REQ_ID][SEQ(2)][TOTAL(2)][LEN(2)][DATA][CHECKSUM]`
+    - 校验覆盖：`TYPE..LEN + DATA`（不含 0xAA）
+    - 多字节：`UInt16BE`
+  - 会话控制：`FILE_REQ/FILE_ACCEPT/FILE_REJECT`，校验覆盖 `TYPE, REQ_ID, LEN, META/REASON`
+- 我方 `ProtocolHandler` 的 `PackShort/PackFileReq/PackFileAccept/PackFileReject/PackChunk` 与上述保持一致；接收端拆帧优先级为：会话控制 → 分块数据 → 短包。
+
+参考链接（互操作对照）：
+- NodeJS 端协议与实现：[`SerialManager.js`](https://raw.githubusercontent.com/happy8109/serialSync/refs/heads/main/src/core/serial/SerialManager.js)
 
 ## 15. 关键兼容点提醒
 
